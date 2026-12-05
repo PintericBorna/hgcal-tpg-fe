@@ -53,7 +53,7 @@ int main(int argc, char** argv)
   string STC_architecture_0 = "STC4"; // STC4, STC16 or oneSize
   string STC_architecture_1 = "STC16"; // STC4, STC16 or oneSize
   string STC_architecture_2 = "oneSize"; // STC4, STC16 or oneSize
-  matVariable_CE_H = ts->vhArchInputToArray_CE_H( fileName_CE_H_arch, inputOutputH.second, inputOutputH.first, STC_architecture_2 );
+  matVariable_CE_H = ts->vhArchInputToArray_CE_H( fileName_CE_H_arch, inputOutputH.second, inputOutputH.first, STC_architecture_0 );
 
   cout << "Number of CE_E inputs: "  << inputOutputE.first  << endl;
   cout << "Number of CE_E outputs: " << inputOutputE.second << endl;
@@ -85,8 +85,11 @@ int main(int argc, char** argv)
 
     std::vector<uint64_t> bcElist;
     int lpGBTpairs = inputs.size() / 2;
-    int stcydim = 3 * lpGBTpairs; // nof ECONTs with STC is 3
-    std::vector<std::vector<uint64_t>> stcElist(12, std::vector<uint64_t>(stcydim, 0)); // 12 corresponds to the maximum STC among the three ECONT types
+    // CE_H architecture (oneSize) expects 360 inputs x 6 subchannels, not 180 x 12.
+    // Per lpGBT pair the 3 STC ECONTs contribute 3*12 = 36 STC slots = 6 input columns x 6 subchannels.
+    const int stcNSubCh = 6;               // subchannels per input column (oneSize)
+    int stcydim = stcNSubCh * lpGBTpairs;  // number of STC input columns (= 360 for 60 pairs)
+    std::vector<std::vector<uint64_t>> stcElist(stcNSubCh, std::vector<uint64_t>(stcydim, 0)); // [subchannel 0-5][input column]
 
     std::map<uint32_t, TPGFEConfiguration::ConfigEconT> econTPar;
     std::map<uint32_t, uint32_t> lpGBTPair;
@@ -170,20 +173,28 @@ int main(int argc, char** argv)
       TPGStage1Emulation::Stage1IO::convertElinksToTcRawData(TPGFEDataformat::STC16, econTConf[3].getNofSTCs(), &Elinks[10], vTCel[3]);
       TPGStage1Emulation::Stage1IO::convertElinksToTcRawData(TPGFEDataformat::STC16, econTConf[4].getNofSTCs(), &Elinks[12], vTCel[4]);
       for (int iecon = 0; iecon < 5; iecon++) {
-        vTCel[iecon].setModuleSum(0, 0);
         vTCel[iecon].print();
       }
 
       for (int iecon = 0; iecon < 5; iecon++) TPGStage1Emulation::Stage1IO::convertTcRawDataToUnpackerOutputStreamPair(vTCel[iecon].bx(), vTCel[iecon], up1[iecon]);
       for (int iecon = 0; iecon < 5; iecon++) up1[iecon].print();
 
-      for (int iecon = 0; iecon < 2; iecon++) bcElist.push_back(up1[iecon].moduleSum(0));
+      for (int iecon = 0; iecon < 2; iecon++) bcElist.push_back(vTCel[iecon].moduleSum());
+      // Fill stcElist as [subchannel 0-5][input column] for the 360x6 oneSize architecture.
+      // Each ECONT's sequential valid STC index v (0..11) maps block/input-major
+      //   (subchannel = v%6, local input offset = v/6, so 12 STCs span 2 input columns)
+      // and input columns are ordered ECONT-major within the pair
+      //   (inputCol = ilppair*6 + (iecon-2)*2 + v/6).
       for (int iecon = 2; iecon < 5; iecon++) {
-        int ix = ilppair * 3 + (iecon - 2);
-        int iy = 0;
+        int v = 0;  // sequential valid STC index within this ECONT (0..11)
         for (int is = 0; is < 2; is++) {
           for (int itc = 0; itc < TPGBEDataformat::UnpackerOutputStreamPair::NumberOfTCs; itc++) {
-            if (up1[iecon].isValidChannel(is, itc)) stcElist[iy++][ix] = up1[iecon].channelEnergy(is, itc);
+            if (up1[iecon].isValidChannel(is, itc)) {
+              int inputCol = ilppair * 6 + (iecon - 2) * 2 + (v / stcNSubCh);
+              int subch = v % stcNSubCh;
+              stcElist[subch][inputCol] = up1[iecon].channelEnergy(is, itc);
+              v++;
+            }
           } // tc loop
         } // stream loop
       } // econ loop
@@ -191,6 +202,34 @@ int main(int argc, char** argv)
     }
 
     std::cout << "nof BC Module Sums: " << bcElist.size() << std::endl;
+
+    if (iBX == 0) {  // dumps for cross-checks with Luka's single-BX driver
+      std::ofstream moduleSumFile("module_sums.txt");
+      std::ofstream moduleSumFileBin("module_sums_binary.txt");  // 8-bit binary text
+      for (int i = 0; i < (int)bcElist.size(); i++) {
+        moduleSumFile << bcElist[i] << std::endl;
+        uint8_t val = (uint8_t)bcElist[i];
+        for (int bit = 7; bit >= 0; bit--) moduleSumFileBin << ((val >> bit) & 1);
+        moduleSumFileBin << std::endl;
+      }
+      std::ofstream stcFile("stc_energies.txt");  // 6 subchannels of each input column on one line
+      std::ofstream stcFileBin("stc_energies_binary.txt");  // 9-bit binary text
+      for (int ix = 0; ix < stcydim; ix++) {
+        for (int iy = 0; iy < stcNSubCh; iy++) {
+          stcFile << stcElist[iy][ix];
+          uint16_t val = (uint16_t)stcElist[iy][ix];
+          for (int bit = 8; bit >= 0; bit--) stcFileBin << ((val >> bit) & 1);
+          if (iy < stcNSubCh - 1) {
+            stcFile << " ";
+            stcFileBin << " ";
+          }
+        }
+        stcFile << std::endl;
+        stcFileBin << std::endl;
+      }
+      std::cout << "BX 0: module sums and STC energies written to module_sums*.txt and stc_energies*.txt" << std::endl;
+    }
+
     std::cout << "nof STCs: " << stcElist.size() << std::endl;
 
     ///////////////////////////////// CE_E ///////////////////////////////////////////
@@ -274,7 +313,7 @@ int main(int argc, char** argv)
     ///////////////////////////////// CE_H ///////////////////////////////////////////
     std::cout << "stcydim : " << stcydim << std::endl;
     for (int ix = 0; ix < stcydim; ix++) {
-      for (int iy = 0; iy < 12; iy++) {
+      for (int iy = 0; iy < stcNSubCh; iy++) {
         std::cout << stcElist[iy][ix] << ", ";
       }
       std::cout << std::endl;
@@ -298,7 +337,7 @@ int main(int argc, char** argv)
     // Test: print decoded energies
     cout << "decodedInputArrayH" << endl;
     for (int ix = 0; ix < stcydim; ix++) {
-      for (int iy = 0; iy < 12; iy++) {
+      for (int iy = 0; iy < stcNSubCh; iy++) {
         std::cout << decodedInputArrayH[iy][ix] << ", ";
       }
       std::cout << std::endl;
@@ -314,7 +353,7 @@ int main(int argc, char** argv)
     // Summation
     vector<uint64_t> summedValues_H;
 
-    for (int k = 0; k < 12; ++k) {
+    for (int k = 0; k < stcNSubCh; ++k) {
       int z_slice = k;
 
       // Extract a 2D slice at z = z_slice
