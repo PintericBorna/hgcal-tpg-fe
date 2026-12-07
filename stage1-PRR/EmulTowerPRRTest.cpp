@@ -432,5 +432,17 @@ int main(int argc, char** argv)
   std::cout << "\nTotal BXs processed: " << iBX << std::endl;
   std::cout << "TOWERS total " << towers.size() << ", BX 0: " << towers.towersInBX(0).size() << std::endl;
 
+  if (!towers.writeToFile("towers.txt")) {
+    std::cerr << "ERROR: Failed to write towers.txt" << std::endl;
+    return 1;
+  }
+
+  l1thgcfirmware::HGCalTowerCollection reloaded;
+  if (!reloaded.readFromFile("towers.txt") || reloaded != towers) {
+    std::cerr << "ERROR: Read-back of towers.txt does not match" << std::endl;
+    return 1;
+  }
+  std::cout << "Towers written to towers.txt and verified via read-back." << std::endl;
+
   return 0;
 }

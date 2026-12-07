@@ -2,6 +2,10 @@
 #define HGCalTower_SA_h
 
 #include <cstdint>
+#include <fstream>
+#include <set>
+#include <sstream>
+#include <string>
 #include <vector>
 
 // Namespace taken from HGCalTriggerCell_SA.h
@@ -101,6 +105,56 @@ namespace l1thgcfirmware {
           selected.push_back(tower);
       }
       return selected;
+    }
+
+    // Write all towers to a text file, grouped per BX.
+    bool writeToFile(const std::string& filename) const {
+      std::ofstream out(filename);
+      if (!out) return false;
+
+      std::set<unsigned int> bxs;
+      for (const auto& t : towers_) bxs.insert(t.bx());
+
+      out << "# bx board eta phi det energy tmux_link tmux_pos\n";
+      for (unsigned int bx : bxs) {
+        out << "# BX " << bx << "\n";
+        for (const auto& t : towersInBX(bx)) {
+          out << t.bx() << " " << t.board() << " " << t.eta() << " " << t.phi() << " "
+              << (t.detector() == HGCalTower::Detector::CE_E ? "CE_E" : "CE_H") << " "
+              << static_cast<unsigned int>(t.energy()) << " "
+              << t.tmuxLink() << " " << t.tmuxPosition() << "\n";
+        }
+      }
+      return out.good();
+    }
+
+    // Read a collection back from a file written by writeToFile().
+    bool readFromFile(const std::string& filename) {
+      std::ifstream in(filename);
+      if (!in) return false;
+
+      clear();
+      std::string line;
+      while (std::getline(in, line)) {
+        if (line.empty() || line[0] == '#') continue;
+
+        unsigned int bx, board, eta, phi, energy;
+        std::string detStr;
+        int tmuxLink, tmuxPos;
+        std::istringstream iss(line);
+
+        if (!(iss >> bx >> board >> eta >> phi >> detStr >> energy >> tmuxLink >> tmuxPos))
+          return false;
+        if ((detStr != "CE_E" && detStr != "CE_H") || energy > 255)
+          return false;
+
+        auto det = (detStr == "CE_E") ? HGCalTower::Detector::CE_E : HGCalTower::Detector::CE_H;
+        HGCalTower t(board, eta, phi, det, bx, static_cast<uint8_t>(energy));
+        t.setTmuxLink(tmuxLink);
+        t.setTmuxPosition(tmuxPos);
+        add(t);
+      }
+      return true;
     }
 
     bool operator==(const HGCalTowerCollection& rhs) const { return towers_ == rhs.towers_; }
