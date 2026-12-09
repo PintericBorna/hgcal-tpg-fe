@@ -1,6 +1,6 @@
 #all: emul_test-beam_Sep23 findEMax read_econt_Jul24 GenerateEmpRxFile
 
-CPPFLAGS=-I${HOME}/Software/yaml-cpp/include -I common/inc -I inc -I TPGStage1Emulation/ -I TPGFEEmulation/ -I`root-config --incdir` 
+CPPFLAGS=-I${HOME}/Software/yaml-cpp/include -I common/inc -I inc -I TPGStage1Emulation/ -I TPGFEEmulation/ -I TPGStage2Emulation/ -I`root-config --incdir` 
 BOOST=/cvmfs/cms.cern.ch/el9_amd64_gcc12/external/boost/1.80.0-87b5de10acd2f2c8a325345ad058b814
 LDFLAGS=-L${HOME}/Software/yaml-cpp/lib64 -L$(BOOST)/lib
 CPPFLAGSSTAGE2=-I inc/ -I TPGStage2Emulation/ -I EMPTools/ -I EMPTools/CMSSWCode -I EMPTools/HLS_arbitrary_Precision_Types/include/ -I`root-config --incdir` 
